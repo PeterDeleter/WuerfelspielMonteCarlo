@@ -2,13 +2,18 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <time.h>
+#include <math.h>
 #include <omp.h>
 #include "structs.h"
 
 Transition transitions[1296];
+uint64_t batch_size;
+int reset;
 uint64_t n_games;
-uint64_t max_depth;
+uint64_t target_round;
+uint64_t *local_wins;
 uint64_t wins;
+float std_err;
 
 static inline uint32_t rotl(const uint32_t x, int k) {
 	return (x << k) | (x >> (32 - k));
@@ -109,7 +114,18 @@ static inline int is_won(int state[4]){
     return 0;
 }
 
-void simulate_games(uint64_t n_games, uint64_t max_depth){
+int stable_decimals(double ci95) {
+    int d = 0;
+    double e = ci95;
+
+    while (e < 0.5 && d < 12) {
+        d++;
+        e *= 10.0;
+    }
+    return d;
+}
+
+void simulate_games(uint64_t n_games, uint64_t target_round){
     #pragma omp parallel
     {
         RNGState rngstate;
@@ -117,41 +133,79 @@ void simulate_games(uint64_t n_games, uint64_t max_depth){
         rngstate.local_s[0] = (uint32_t)splitmix(&seed);
         rngstate.local_s[1] = (uint32_t)splitmix(&seed);
         rngstate.index = 3;
-
+        int tid = omp_get_thread_num();
         #pragma omp for schedule(dynamic, 1)
         for (uint64_t i = 0; i < n_games; i++){
             int state[4] = {0};
-            for (int j = 0; j < max_depth; j++){
+            for (int j = 0; j < target_round; j++){
                 uint8_t *transition = transitions[next(rngstate.local_s) % 1296].transition;
                 state[0] += transition[0];
                 state[1] += transition[1];
                 state[2] += transition[2];
                 state[3] += transition[3];
                 if (is_won(state)){
-                    if (j == max_depth - 1){
-                        wins ++;
+                    if (j == target_round - 1){
+                        local_wins[tid] ++;
                     }
                     break;
                 }
             }
         }
     }
-    float pct = ((float)wins / n_games) * 100;
-    printf("Round %i: %3f%%\n", max_depth, pct);
+    //float pct = ((float)wins / n_games) * 100;
+    //printf("Round %i: %3f%%\n", target_round, pct);
 }
 
 int main()
 {
+    int num_threads = omp_get_max_threads();
+    local_wins  = calloc(num_threads, sizeof(*local_wins));
     initialize_transitions();
-    printf("Games: ");
-    scanf("%llu", &n_games);
-    printf("Depth: ");
-    scanf("%llu", &max_depth);
-    //printf("Confirm: %llu\n", n_games);
-    double t0 = omp_get_wtime();
-    simulate_games(n_games, max_depth);
-    double t1 = omp_get_wtime();
-    printf("Total Time: %.2fs\n", t1 - t0);
+    printf("Target Round: ");
+    scanf("%llu", &target_round);
+    //printf("Batch Size: ");
+    //scanf("%llu", &batch_size);
+    batch_size = 10000000;
+    printf("Delete Previous State [0/1]: ");
+    scanf("%i", &reset);
+    if (reset){
+        remove("state.bin");
+    }
+    FILE *current_state = fopen("state.bin", "rb");
+    if (current_state == NULL){
+        wins = 0;
+        n_games = 0;
+    }
+    else{
+        fread(&wins, sizeof(wins), 1, current_state);
+        fread(&n_games, sizeof(n_games), 1, current_state);
+        fclose(current_state);
+    }
+    while (1){
+        double t0 = omp_get_wtime();
+        simulate_games(batch_size, target_round);
+        for (int i = 0; i < 16; i++){
+            wins += local_wins[i];
+            local_wins[i] = 0;
+        }
+        n_games += batch_size;
+        remove("state.bin.tmp");
+        FILE *temp_state = fopen("state.bin.tmp", "wb");
+        fwrite(&wins, sizeof(wins), 1, temp_state);
+        fwrite(&n_games, sizeof(n_games), 1, temp_state);
+        fclose(temp_state);
+        remove("state.bin");
+        rename("state.bin.tmp", "state.bin");
+        double t1 = omp_get_wtime();
+        double p = wins / (double)n_games;
+        double std_err = 3.291 * sqrt(p * (1.0 - p) / n_games) * 100.0;
+        double pct = p * 100.0;
+        //system("cls");
+        int d = stable_decimals(std_err);
+        int shown = d + 1;
+        printf("Round %llu: %.*f%%\n", target_round, shown, pct, std_err);
+        //printf("Round %i: %.5f%%\nstderr : %.5f\nTotal Wins: %llu\nTotal Games: %llu\n", target_round, pct, std_err, wins, n_games);
+    }
     return 0;
 }
 
