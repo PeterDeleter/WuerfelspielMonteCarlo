@@ -1,0 +1,11 @@
+# depslib dependency file v1.0
+1781819351 source:c:\users\heiko\desktop\studium\th ingolstadt\gppraktikum\multithreadmontecarlo\main.c
+	<stdio.h>
+	<stdlib.h>
+	<stdint.h>
+	<time.h>
+	<omp.h>
+	"structs.h"
+
+1779476480 c:\users\heiko\desktop\studium\th ingolstadt\gppraktikum\multithreadmontecarlo\structs.h
+
