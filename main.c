@@ -8,7 +8,7 @@
 Transition transitions[1296];
 uint64_t n_games;
 uint64_t max_depth;
-uint64_t *wins;
+uint64_t wins;
 
 static inline uint32_t rotl(const uint32_t x, int k) {
 	return (x << k) | (x >> (32 - k));
@@ -110,10 +110,6 @@ static inline int is_won(int state[4]){
 }
 
 void simulate_games(uint64_t n_games, uint64_t max_depth){
-    wins  = calloc(max_depth, sizeof(*wins));
-    for (uint64_t i = 0; i < max_depth; i++){
-        wins[i] = 0;
-    }
     #pragma omp parallel
     {
         RNGState rngstate;
@@ -132,81 +128,16 @@ void simulate_games(uint64_t n_games, uint64_t max_depth){
                 state[2] += transition[2];
                 state[3] += transition[3];
                 if (is_won(state)){
-                    wins[j] += 1;
-                    break;
-                }
-            }
-        }
-    }
-    float cum_pct = 0;
-    float pct;
-    for (int i = 0; i < max_depth; i++){
-        pct = ((float)wins[i] / n_games) * 100;
-        cum_pct += pct;
-        printf("Round %i: %3f%%, %3f%%\n", i + 1, pct, cum_pct);
-    }
-}
-
-void big_unit(uint64_t target, uint64_t games){
-    uint64_t batch_size = 1000;
-    uint64_t games_played = 0;
-    int n_batches = 0;
-    uint64_t target_wins = 0;
-    float target_pct = 0;
-
-    RNGState rngstate;
-    uint64_t seed = time(NULL) + omp_get_thread_num() * 2654435761ULL;
-    rngstate.local_s[0] = (uint32_t)splitmix(&seed);
-    rngstate.local_s[1] = (uint32_t)splitmix(&seed);
-    rngstate.index = 3;
-
-    int loops = games / batch_size;
-    printf("%llu / % llu = %i\n", games, batch_size, loops);
-    for (int l = 0; l < loops; l++){
-        n_batches += 1;
-        games -= batch_size;
-        int batch_wins = 0;
-        for (int i = 0; i < batch_size; i++){
-            int state[4] = {0};
-            for (int j = 0; j < target; j++){
-                uint8_t *transition = transitions[next(rngstate.local_s) % 1296].transition;
-                state[0] += transition[0];
-                state[1] += transition[1];
-                state[2] += transition[2];
-                state[3] += transition[3];
-                if (is_won(state)){
-                    if (i == (target - 1)){
-                        target_wins += 1;
+                    if (j == max_depth - 1){
+                        wins ++;
                     }
                     break;
                 }
             }
         }
-        games_played += batch_size;
-        target_pct = ((float)target_wins / (batch_size * n_batches)) * 100;
-        printf("Batch %i: Wins: %llu, Pct: %.2f%%\n", n_batches, target_wins, target_pct);
     }
-    if (games > 0){
-        for (int i = 0; i < games; i++){
-            int state[4] = {0};
-            for (int j = 0; j < target; j++){
-                uint8_t *transition = transitions[next(rngstate.local_s) % 1296].transition;
-                state[0] += transition[0];
-                state[1] += transition[1];
-                state[2] += transition[2];
-                state[3] += transition[3];
-                if (is_won(state)){
-                    if (i == (target - 1)){
-                        target_wins += 1;
-                    }
-                    break;
-                }
-            }
-        }
-        games_played += games;
-        target_pct = ((float)target_wins / games_played) * 100;
-        printf("Batch %i: %.2f%%\n", n_batches + 1, target_pct);
-    }
+    float pct = ((float)wins / n_games) * 100;
+    printf("Round %i: %3f%%\n", max_depth, pct);
 }
 
 int main()
@@ -219,7 +150,6 @@ int main()
     //printf("Confirm: %llu\n", n_games);
     double t0 = omp_get_wtime();
     simulate_games(n_games, max_depth);
-    //big_unit(max_depth, n_games);
     double t1 = omp_get_wtime();
     printf("Total Time: %.2fs\n", t1 - t0);
     return 0;
